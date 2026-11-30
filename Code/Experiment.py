@@ -5,6 +5,7 @@ from mininet.log import setLogLevel #for at teste fejl
 from pathlib import Path
 import json
 from datetime import datetime
+from Server import PROCESSING_DELAY, data
 
 #===========================================#
 #        Experiment configurations          #
@@ -148,6 +149,10 @@ def save_experiment_config(experiment_dir, experiment_id):
         "link_delay": LINK_DELAY,
         "parallel_probability": PARALLEL_PROBABILITY,
         "max_extra_connections": MAX_EXTRA_CONNECTIONS,
+        "server_processing_delay_seconds": PROCESSING_DELAY,
+        "response_size_bytes": len(data),
+        "client_offset_seconds": CLIENT_OFFSET,
+        "http_version": "HTTP/1.1",
     }
 
     config_path = Path(experiment_dir) / "config.json"
@@ -157,6 +162,26 @@ def save_experiment_config(experiment_dir, experiment_id):
 
     print(f"Experiment configuration saved to {config_path}")
 
+def save_experiment_timestamps(
+    experiment_dir,
+    experiment_start,
+    attack_start,
+    attack_end,
+    experiment_end
+):
+    timestamps = {
+        "experiment_start": experiment_start,
+        "attack_start": attack_start,
+        "attack_end": attack_end,
+        "experiment_end": experiment_end
+    }
+
+    timestamps_path = Path(experiment_dir) / "timestamps.json"
+
+    with open(timestamps_path, "w") as file:
+        json.dump(timestamps, file, indent=4)
+
+    print(f"Experiment timestamps saved to {timestamps_path}")
 
 
 def main():
@@ -205,6 +230,8 @@ def main():
         time.sleep(1)
 
         experiment_start = time.perf_counter()
+        experiment_start_timestamp = datetime.now().isoformat()
+
 
         # Starter legitime klienter
         processes = start_clients(
@@ -219,6 +246,8 @@ def main():
 
         # Starter attackers efter den angivne forsinkelse
         attacker_processes = []
+        attack_start_timestamp = None
+        attack_end_timestamp = None
 
         if NUM_ATTACKERS > 0:
             remaining = ATTACK_START - (
@@ -230,6 +259,8 @@ def main():
 
             print("Starting attackers")
 
+            attack_start_timestamp = datetime.now().isoformat()
+
             attacker_processes = start_attackers(
                 net,
                 num_attackers=NUM_ATTACKERS,
@@ -239,14 +270,26 @@ def main():
             )
 
         # Venter på legitime klienter
+        for process in attacker_processes:
+            exit_code = process.wait()
+            print(f"Attacker exit code: {exit_code}")
+
+        if NUM_ATTACKERS > 0:
+            attack_end_timestamp = datetime.now().isoformat()
+
         for process in processes:
             exit_code = process.wait()
             print(f"Client exit code: {exit_code}")
 
-        # Venter på attackers
-        for process in attacker_processes:
-            exit_code = process.wait()
-            print(f"Attacker exit code: {exit_code}")
+        experiment_end_timestamp = datetime.now().isoformat()
+
+        save_experiment_timestamps(
+            experiment_dir,
+            experiment_start_timestamp,
+            attack_start_timestamp,
+            attack_end_timestamp,
+            experiment_end_timestamp
+        )
 
         # Venter på packet capture
         capture_exit_code = capture_process.wait()

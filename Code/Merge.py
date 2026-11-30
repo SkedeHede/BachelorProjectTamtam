@@ -23,7 +23,8 @@ def merge_csv(experiment_dir):
         "client_id",
         "request_id",
         "latency_ms",
-        "status"
+        "status",
+        "error_message"
     ]
 
     # Finder alle klienternes CSV-filer i eksperimentmappen
