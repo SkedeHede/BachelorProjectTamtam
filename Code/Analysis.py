@@ -1,0 +1,252 @@
+import csv
+import json
+import argparse
+import statistics
+from pathlib import Path
+from datetime import datetime
+
+
+def load_experiment(experiment_id):
+
+    experiment_dir = (
+        Path("logs") / "csv" / f"experiment_{experiment_id:03d}"
+    )
+
+    with open(experiment_dir / "config.json", "r") as file:
+        config = json.load(file)
+
+    with open(experiment_dir / "timestamps.json", "r") as file:
+        timestamps = json.load(file)
+
+    with open(experiment_dir / "merged_results.csv", "r") as file:
+        results = list(csv.DictReader(file))
+
+    return config, timestamps, results
+
+
+def calculate_latency(results):
+
+    latencies = [
+        float(row["latency_ms"])
+        for row in results
+        if row["status"] == "SUCCESS"
+    ]
+
+    if not latencies:
+        return None
+
+    latency_stats = {
+        "mean_ms": statistics.mean(latencies),
+        "median_ms": statistics.median(latencies),
+        "min_ms": min(latencies),
+        "max_ms": max(latencies),
+        "std_ms": statistics.pstdev(latencies),
+        "p95_ms": None,
+        "p99_ms": None
+    }
+
+    if len(latencies) >= 2:
+        percentiles = statistics.quantiles(
+            latencies,
+            n=100,
+            method="inclusive"
+        )
+
+        latency_stats["p95_ms"] = percentiles[94]
+        latency_stats["p99_ms"] = percentiles[98]
+
+    return latency_stats
+
+
+def calculate_successrate(results):
+
+    total_requests = len(results)
+
+    successful_requests = sum(
+        1 for row in results
+        if row["status"] == "SUCCESS"
+    )
+
+    failed_requests = total_requests - successful_requests
+
+    if total_requests == 0:
+        successrate = None
+    else:
+        successrate = (successful_requests / total_requests) * 100
+
+    return {
+        "total_requests": total_requests,
+        "successful_requests": successful_requests,
+        "failed_requests": failed_requests,
+        "successrate_percent": successrate
+    }
+
+def calculate_throughput(results, duration):
+
+    successful_requests = sum(
+        1 for row in results
+        if row["status"] == "SUCCESS"
+    )
+
+    if duration <= 0:
+        return None
+
+    throughput = successful_requests / duration
+
+    return throughput
+
+def calculate_timeouts(results):
+
+    total_requests = len(results)
+
+    timeout_requests = sum(
+        1 for row in results
+        if row["status"] == "TIMEOUT"
+    )
+
+    if total_requests == 0:
+        timeout_rate = None
+    else:
+        timeout_rate = (timeout_requests / total_requests) * 100
+
+    return {
+        "timeout_requests": timeout_requests,
+        "timeout_rate_percent": timeout_rate
+    }
+
+def split_phases(results, timestamps):
+
+    phases = {
+        "before": [],
+        "during": [],
+        "after": []
+    }
+
+    if timestamps["attack_start"] is None:
+        return {"baseline": results}
+
+    attack_start = datetime.fromisoformat(
+        timestamps["attack_start"]
+    )
+
+    attack_end = datetime.fromisoformat(
+        timestamps["attack_end"]
+    )
+
+    for row in results:
+
+        request_timestamp = datetime.fromisoformat(
+            row["timestamp"]
+        )
+
+        if request_timestamp < attack_start:
+            phases["before"].append(row)
+
+        elif request_timestamp < attack_end:
+            phases["during"].append(row)
+
+        else:
+            phases["after"].append(row)
+
+    return phases
+
+def calculate_phase_durations(timestamps):
+
+    experiment_start = datetime.fromisoformat(
+        timestamps["experiment_start"]
+    )
+
+    experiment_end = datetime.fromisoformat(
+        timestamps["experiment_end"]
+    )
+
+    total_duration = (
+        experiment_end - experiment_start
+    ).total_seconds()
+
+    if timestamps["attack_start"] is None:
+        return {"baseline": total_duration}
+
+    attack_start = datetime.fromisoformat(
+        timestamps["attack_start"]
+    )
+
+    attack_end = datetime.fromisoformat(
+        timestamps["attack_end"]
+    )
+
+    return {
+        "before": (attack_start - experiment_start).total_seconds(),
+        "during": (attack_end - attack_start).total_seconds(),
+        "after": (experiment_end - attack_end).total_seconds()
+    }
+
+def analyze_phase(results, duration):
+
+    return {
+        "duration_seconds": duration,
+        "latency": calculate_latency(results),
+        "successrate": calculate_successrate(results),
+        "throughput_req_per_sec": calculate_throughput(results, duration),
+        "timeouts": calculate_timeouts(results)
+    }
+
+def save_analysis(experiment_id, analysis):
+
+    experiment_dir = (
+        Path("logs") / "csv" / f"experiment_{experiment_id:03d}"
+    )
+
+    analysis_path = experiment_dir / "analysis.json"
+
+    with open(analysis_path, "w") as file:
+        json.dump(analysis, file, indent=4)
+
+    print(f"Analysis saved to {analysis_path}")
+
+def main():
+
+    parser = argparse.ArgumentParser(
+        description="Analyze experiment results"
+    )
+
+    parser.add_argument(
+        "--experiment-id",
+        type=int,
+        required=True,
+        help="ID of the experiment to analyze"
+    )
+
+    args = parser.parse_args()
+
+    config, timestamps, results = load_experiment(
+        args.experiment_id
+    )
+
+    phases = split_phases(results, timestamps)
+    phase_durations = calculate_phase_durations(timestamps)
+
+    total_duration = sum(phase_durations.values())
+
+    analysis = {
+        "experiment_id": args.experiment_id,
+        "config": config,
+        "timestamps": timestamps,
+        "overall": analyze_phase(results, total_duration),
+        "phases": {}
+    }
+
+    for phase_name, phase_results in phases.items():
+
+        analysis["phases"][phase_name] = analyze_phase(
+            phase_results,
+            phase_durations[phase_name]
+        )
+
+    save_analysis(args.experiment_id, analysis)
+
+    print(json.dumps(analysis, indent=4))
+
+
+if __name__ == "__main__":
+    main()
