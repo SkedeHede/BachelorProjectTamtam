@@ -188,6 +188,8 @@ def main():
         link_delay=LINK_DELAY
     )
 
+    
+
     try:
         # Starter serveren
         server = net.get("server")
@@ -202,6 +204,8 @@ def main():
         )
         time.sleep(1)
 
+        experiment_start = time.perf_counter()
+
         # Starter legitime klienter
         processes = start_clients(
             net,
@@ -211,7 +215,7 @@ def main():
             interval=CLIENT_INTERVAL
         )
 
-        experiment_start = time.perf_counter()
+        
 
         # Starter attackers efter den angivne forsinkelse
         attacker_processes = []

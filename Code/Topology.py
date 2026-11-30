@@ -33,7 +33,7 @@ def create_network(num_clients=100, num_attackers=1, interactive=True, server_bw
 
     #Create server
     #server = net.addHost("server", ip="10.0.0.1")
-    server = net.addHost("server", ip="10.0.0.1/24") #ovenfor fik fejl, tester med anden subnet maske
+    server = net.addHost("server", ip="10.0.0.1/16") #ovenfor fik fejl, tester med anden subnet maske
     
     #Create switch
     switch = net.addSwitch("s1")
@@ -46,13 +46,13 @@ def create_network(num_clients=100, num_attackers=1, interactive=True, server_bw
     for i in range(1, num_clients + 1):
         client = net.addHost(
             f"client{i}",
-            ip=f"10.0.0.{i + 1}/24" #tilføjet /24 som subnet maske for test
+            ip=f"10.0.0.{i + 1}/16"
         )
         net.addLink(client, switch, bw=host_bw, delay=link_delay)
     for i in range(1, num_attackers + 1):
         attacker = net.addHost(
             f"attacker{i}",
-            ip=f"10.0.0.{i + 101}/24"
+            ip=f"10.0.1.{i + 1}/16"
         )
         net.addLink(attacker, switch, bw=host_bw, delay=link_delay)
 
