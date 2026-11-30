@@ -117,13 +117,17 @@ def start_attackers(net, num_attackers, duration, rate, experiment_dir):
 
 
 def start_Capture(server, pcap_file, capture_duration):
-    process = server.popen(
 
-    ".venv/bin/python",
-    "-u",
-    "Code/PacketCapture.py",
-    "--output", str(pcap_file),
-    "--duration", str(capture_duration)
+    process = server.popen(
+        "python3",
+        "-u",
+        "Code/PacketCapture.py",
+        "--output",
+        str(pcap_file),
+        "--duration",
+        str(capture_duration),
+        stdout=None,
+        stderr=None
     )
 
     return process
