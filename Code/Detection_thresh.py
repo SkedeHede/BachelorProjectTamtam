@@ -57,7 +57,7 @@ def count_syn_per_source(packets): #tjekker hvor mange syn pakker en klient har 
     return syn_counts
 
 if __name__ == "__main__":
-    packets = load_packets("../logs/pcap/experiment_008.pcap") #test på eks 8
+    packets = load_packets("logs/pcap/experiment_001.pcap") #test på eks 8
 
     syn_count = count_syn_packets(packets)
     syn_counts = count_syn_per_source(packets)
