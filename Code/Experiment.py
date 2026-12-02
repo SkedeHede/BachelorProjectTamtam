@@ -6,6 +6,7 @@ from pathlib import Path
 import json
 from datetime import datetime
 from Server import PROCESSING_DELAY, data
+import shutil
 
 #===========================================#
 #        Experiment configurations          #
@@ -13,7 +14,7 @@ from Server import PROCESSING_DELAY, data
 
 CLIENT_OFFSET = 0.1                                             #Sekunder mellem klienters start (for at undgå synkronisering)
 NUM_CLIENTS = 100                                                 #Antal legitime klienter
-DURATION = 60  + CLIENT_OFFSET*NUM_CLIENTS                      #Eksperimentets varighed i sekunder
+DURATION = 300  + CLIENT_OFFSET*NUM_CLIENTS                      #Eksperimentets varighed i sekunder
 CLIENT_INTERVAL = 0.5                                           #Gennemsnitlig ventetid mellem requests
 CAPTURE_DURATION = DURATION + 15 + CLIENT_OFFSET*NUM_CLIENTS    #Varighed af packet capture
 
@@ -24,7 +25,7 @@ ATTACK_DURATION = 30 + CLIENT_OFFSET*NUM_CLIENTS
 ATTACK_RATE = 10    #Er dette SYN packets per sekund? 
 
 
-EXPERIMENT_TYPE = "attack"  #baseline / attack / mitigation
+EXPERIMENT_TYPE = "baseline"  #baseline / attack / mitigation
 
 #Network configurations
 SERVER_BW = 20      #Mbps
@@ -32,7 +33,7 @@ HOST_BW = 20         #Mbps
 LINK_DELAY = "5ms"    #delay per link /network delay
 
 #Parallel HTTP configurations
-PARALLEL_PROBABILITY = 0.10  #10% sandsynlighed
+PARALLEL_PROBABILITY = 0.1  #10% sandsynlighed
 MAX_EXTRA_CONNECTIONS = 4   #Maksimalt 4 ekstra forbindelser
 
 
@@ -201,7 +202,8 @@ def main():
     )
     experiment_dir.mkdir(parents=True, exist_ok=True)
 
-    pcap_dir = Path("logs") / "pcap"
+    # pcap_dir = Path("logs") / "pcap"
+    pcap_dir = Path("/tmp/bachelor_pcap")
     pcap_dir.mkdir(parents=True, exist_ok=True)
 
     pcap_file = pcap_dir / f"experiment_{experiment_id:03d}.pcap"
@@ -273,17 +275,22 @@ def main():
                 experiment_dir=experiment_dir
             )
 
+        i = 1
+        j = 1
+
         # Venter på legitime klienter
         for process in attacker_processes:
             exit_code = process.wait()
-            print(f"Attacker exit code: {exit_code}")
+            print(f"Attacker{i} exit code: {exit_code}")
+            i += 1
 
         if NUM_ATTACKERS > 0:
             attack_end_timestamp = datetime.now().isoformat()
 
         for process in processes:
             exit_code = process.wait()
-            print(f"Client exit code: {exit_code}")
+            print(f"Client{j} exit code: {exit_code}")
+            j += 1
 
         experiment_end_timestamp = datetime.now().isoformat()
 
@@ -300,8 +307,27 @@ def main():
         print(f"PacketCapture exit code: {capture_exit_code}")
 
     finally:
+        # Kopierer PCAP og capture-statistik til projektmappen
+        if capture_exit_code == 0:
+
+            destination = Path("logs") / "pcap"
+            destination.mkdir(parents=True, exist_ok=True)
+
+            statistics_file = pcap_file.with_suffix(".stats.txt")
+
+            shutil.copy2(pcap_file, destination)
+            shutil.copy2(statistics_file, destination)
+
+            print(f"PCAP and statistics copied to {destination}")
+
+            # Sletter midlertidige filer efter succesfuld kopiering
+            pcap_file.unlink()
+            statistics_file.unlink()
+
+        else:
+            raise RuntimeError("Packet capture failed")
         net.stop()
-        merge_csv(experiment_dir)
+        merge_csv(experiment_dir, experiment_id=get_next_experiment_ID())
 
 
 if __name__ == "__main__":
