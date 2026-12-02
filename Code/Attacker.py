@@ -27,7 +27,7 @@ def create_packet():
 
 def send_packet(packet):
     try:
-        send(packet, verbose=False)
+        send(packet, verbose=False) #indeholder ikke et loop, kunne have send(packet, loop=True, inter=0.1, verbose=False) for at sende flere pakker, men det er ikke nødvendigt her
         return True
     except OSError as error:
         print(f"System error: {error}")
