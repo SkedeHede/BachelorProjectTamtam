@@ -12,7 +12,7 @@ def merge_csv(experiment_dir, experiment_id):
     LOG_DIR = Path(experiment_dir)
 
     # Den samlede CSV-fil gemmes i samme eksperimentmappe
-    OUTPUT_FILE = LOG_DIR / "merged_results_{experiment_id}.csv"
+    OUTPUT_FILE = LOG_DIR / f"merged_results_{experiment_id}.csv"
 
     # Liste til at gemme alle klienternes målinger
     rows = []

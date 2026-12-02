@@ -327,7 +327,7 @@ def main():
         else:
             raise RuntimeError("Packet capture failed")
         net.stop()
-        merge_csv(experiment_dir, experiment_id=get_next_experiment_ID())
+        merge_csv(experiment_dir, experiment_id)
 
 
 if __name__ == "__main__":
