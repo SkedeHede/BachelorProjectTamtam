@@ -50,99 +50,155 @@ def test_persistent_connection():
         connection.close()
 """
 
+class PersistentConnection:
 
-def send_pipelined_requests(request_ids, client_id, log_dir):
+    def __init__(self):
+        self.connection = None
+        self.reader = None
+
+    def connect(self):
+
+        # Opretter kun en TCP-forbindelse, hvis der ikke findes en
+        if self.connection is None:
+
+            self.connection = socket.create_connection(
+                (SERVER_IP, SERVER_PORT), timeout=5
+            )
+
+            self.reader = self.connection.makefile("rb")
+
+    def close(self):
+
+        try:
+            if self.reader is not None:
+                self.reader.close()
+        finally:
+            try:
+                if self.connection is not None:
+                    self.connection.close()
+            finally:
+                self.reader = None
+                self.connection = None
+
+
+def send_pipelined_requests(request_ids, client_id, log_dir, persistent):
 
     start_times = {}
-    completed_requests = set()  
+    completed_requests = set()
 
-    connection_start = time.perf_counter() #startet før 3-way-handshake
+    connection_start = time.perf_counter()
+
     try:
-        #Opretter én TCP-forbindelse
-        with socket.create_connection(
-            (SERVER_IP, SERVER_PORT), timeout=5
-        ) as connection:
+        # Opretter eller genbruger TCP-forbindelsen
+        persistent.connect()
 
-            #Definerer et HTTP/1.1 GET-request. Dette skal gøres da http.client.HTTPConnection ikke understøtter pipelining direkte.
-            request = (
-                "GET / HTTP/1.1\r\n"
-                f"Host: {SERVER_IP}:{SERVER_PORT}\r\n"
-                "Connection: keep-alive\r\n"
-                "\r\n"
-            ).encode()
+        connection = persistent.connection
+        reader = persistent.reader
 
-            #Sender alle requests uden at vente på responses
-            for i, request_id in enumerate(request_ids):
-                if i == 0:
-                    start_times[request_id] = connection_start
-                else:
-                    start_times[request_id] = time.perf_counter()
-                connection.sendall(request)
+        # Definerer et HTTP/1.1 GET-request
+        request = (
+            "GET / HTTP/1.1\r\n"
+            f"Host: {SERVER_IP}:{SERVER_PORT}\r\n"
+            "Connection: keep-alive\r\n"
+            "\r\n"
+        ).encode()
 
-            #Bruger fælles buffer til at læse svar
-            with connection.makefile("rb") as reader:
+        # Sender alle requests uden at vente på responses
+        for i, request_id in enumerate(request_ids):
 
-                for request_id in request_ids: #returner svar i samme rækkefølge som requests blev sendt
-                    status_line = reader.readline().decode().strip()
-                    content_length = None #reset længde efter hver response
+            if i == 0:
+                start_times[request_id] = connection_start
+            else:
+                start_times[request_id] = time.perf_counter()
 
-                    #Kontrollerer HTTP-statuslinjen
-                    if not status_line.startswith("HTTP/"):
-                        raise ValueError("Invalid HTTP status line")
+            connection.sendall(request)
 
-                    status_code = int(status_line.split()[1])
+        # Modtager responses i samme rækkefølge
+        for request_id in request_ids:
 
-                    #Læser HTTP-header
-                    while True:
-                        line = reader.readline()
+            status_line = reader.readline().decode().strip()
+            content_length = None
+            connection_close = False
 
-                        if not line: #fejl afbrudt hvis ikke flere byte modtages
-                            raise ConnectionError("Unexpected end while reading HTTP headers")
+            # Kontrollerer HTTP-statuslinjen
+            if not status_line.startswith("HTTP/"):
+                raise ValueError("Invalid HTTP status line")
 
-                        if line == b"\r\n":
-                            break
+            status_code = int(status_line.split()[1])
 
-                        if line.lower().startswith(b"content-length:"):
-                            content_length = int(line.split(b":", 1)[1])
+            # Læser HTTP-headers
+            while True:
 
-                    if content_length is None or content_length < 0:
-                        raise ValueError("Missing Content-Length")
+                line = reader.readline()
 
-                    #læser HTTP-response body
-                    data = reader.read(content_length)
-
-                    if len(data) != content_length:
-                        raise ConnectionError("Incomplete response")
-
-                    #beregner individuel latency
-                    request_end = time.perf_counter()
-
-                    latency_ms = (request_end - start_times[request_id]) * 1000
-
-                    #Kontrollerer HTTP-response
-                    error_message = None
-
-                    if status_code == 200 and len(data) == 10240:
-                        status = "SUCCESS"
-                    else:
-                        status = "FAILED"
-                        error_message = (
-                            f"HTTP status: {status_code}, "
-                            f"Received bytes: {len(data)}, "
-                            f"Expected bytes: 10240"
-                        )
-
-                    #Logger det individuelle request
-                    log_request(
-                        client_id=client_id,
-                        request_id=request_id,
-                        latency=latency_ms,
-                        status=status,
-                        log_dir=log_dir,
-                        error_message=error_message
+                if not line:
+                    raise ConnectionError(
+                        "Unexpected end while reading HTTP headers"
                     )
 
-                    completed_requests.add(request_id)
+                if line == b"\r\n":
+                    break
+
+                if line.lower().startswith(b"content-length:"):
+                    content_length = int(line.split(b":", 1)[1])
+
+                if line.lower().startswith(b"connection:"):
+                    connection_close = b"close" in [
+                        token.strip()
+                        for token in line.split(b":", 1)[1].lower().split(b",")
+                    ]
+
+            if content_length is None or content_length < 0:
+                raise ValueError("Missing Content-Length")
+
+            # Læser HTTP-response body
+            data = reader.read(content_length)
+
+            if len(data) != content_length:
+                raise ConnectionError("Incomplete response")
+
+            # Beregner individuel latency
+            request_end = time.perf_counter()
+
+            latency_ms = (
+                request_end - start_times[request_id]
+            ) * 1000
+
+            error_message = None
+
+            # Kontrollerer HTTP-response
+            if status_code == 200 and len(data) == 10240:
+                status = "SUCCESS"
+            else:
+                status = "FAILED"
+
+                error_message = (
+                    f"HTTP status: {status_code}, "
+                    f"Received bytes: {len(data)}, "
+                    f"Expected bytes: 10240"
+                )
+
+            # Logger det individuelle request
+            log_request(
+                client_id=client_id,
+                request_id=request_id,
+                latency=latency_ms,
+                status=status,
+                log_dir=log_dir,
+                error_message=error_message
+            )
+
+            completed_requests.add(request_id)
+
+            # Lukker forbindelsen, hvis serveren kræver det
+            if connection_close:
+
+                persistent.close()
+
+                if len(completed_requests) < len(request_ids):
+                    raise ConnectionError(
+                        "Server closed pipelined connection"
+                    )
 
     except (OSError, ValueError, IndexError) as error:
 
@@ -153,7 +209,10 @@ def send_pipelined_requests(request_ids, client_id, log_dir):
         else:
             status = "HTTP_ERROR"
 
-        #Logger alle requests, som ikke blev færdigbehandlet
+        # Lukker den defekte TCP-forbindelse
+        persistent.close()
+
+        # Logger alle requests, som ikke blev færdigbehandlet
         for request_id in request_ids:
 
             if request_id not in completed_requests:
@@ -166,7 +225,7 @@ def send_pipelined_requests(request_ids, client_id, log_dir):
                     log_dir=log_dir,
                     error_message=str(error)
                 )
-                    
+                  
 
 
 def send_single_request(request_id, client_id, log_dir):
@@ -243,71 +302,98 @@ def send_single_request(request_id, client_id, log_dir):
         error_message=error_message
     )
 
-def send_requests(num_requests, interval, client_id, duration=None, log_dir="logs", parallel_probability=0.10, max_extra_connections=4):
-    #Starter tidsmålingen for hele eksperimentet
+
+def send_requests(
+    num_requests,
+    interval,
+    client_id,
+    duration=None,
+    log_dir="logs",
+    parallel_probability=0.10,
+    max_extra_connections=4
+):
+
+    # Starter tidsmålingen for hele eksperimentet
     experiment_start = time.perf_counter()
     i = 0
 
-    while True:
+    # Initialiserer én persistent connection pr. klient
+    persistent = PersistentConnection()
 
-        #Stopper når det ønskede antal requests er sendt
-        if num_requests is not None and i >= num_requests:
-            break
+    try:
 
-        #Stopper når den angivne forsøgsvarighed er nået
-        if duration is not None:
-            elapsed_time = time.perf_counter() - experiment_start
+        while True:
 
-            if elapsed_time >= duration:
+            # Stopper når det ønskede antal requests er sendt
+            if num_requests is not None and i >= num_requests:
                 break
 
-        #Bestemmer antallet af HTTP-requests i denne gruppe
-        num_connections = 1
+            # Stopper når forsøgsvarigheden er nået
+            if duration is not None:
 
-        #10% sandsynlighed for ekstra parallelle forbindelser
-        if random.random() < parallel_probability:
-            num_connections += random.randint(1, max_extra_connections)
-
-        #Sikrer at det maksimale antal requests ikke overskrides
-        if num_requests is not None:
-            num_connections = min(num_connections, num_requests - i)
-
-        #Liste til at holde styr på trådene
-        threads = []
-
-        #Opretter og starter en tråd for hvert HTTP-request
-        for j in range(num_connections):
-            i += 1
-
-            thread = threading.Thread(
-                target=send_single_request,
-                args=(i, client_id, log_dir)
-            )
-
-            threads.append(thread)
-            thread.start()
-
-        #Venter på at alle tråde i gruppen er færdige
-        for thread in threads:
-            thread.join()
-
-        #Venter et eksponentialfordelt interval mellem requests
-        if num_requests is None or i < num_requests:
-
-            delay = random.expovariate(1 / interval)
-
-            if duration is None:
-                time.sleep(delay)
-
-            else:
-                #Beregner resterende forsøgsvarighed
-                remaining_time = duration - (
+                elapsed_time = (
                     time.perf_counter() - experiment_start
                 )
 
-                #Venter højst den resterende forsøgsvarighed
-                if remaining_time > 0:
-                    time.sleep(min(delay, remaining_time))
+                if elapsed_time >= duration:
+                    break
+
+            # Bestemmer antallet af HTTP-requests i gruppen
+            group_size = 1
+
+            # Sandsynlighed for ekstra pipelined requests
+            if random.random() < parallel_probability:
+
+                group_size += random.randint(
+                    1, max_extra_connections
+                )
+
+            # Sikrer at det maksimale antal requests ikke overskrides
+            if num_requests is not None:
+
+                group_size = min(
+                    group_size, num_requests - i
+                )
+
+            # Opretter en liste med request IDs
+            request_ids = list(
+                range(i + 1, i + group_size + 1)
+            )
+
+            i += group_size
+
+            # Sender requests over den persistente forbindelse
+            send_pipelined_requests(
+                request_ids,
+                client_id,
+                log_dir,
+                persistent
+            )
+
+            # Venter et eksponentialfordelt interval
+            if num_requests is None or i < num_requests:
+
+                delay = random.expovariate(1 / interval)
+
+                if duration is None:
+                    time.sleep(delay)
+
+                else:
+
+                    remaining_time = duration - (
+                        time.perf_counter() - experiment_start
+                    )
+
+                    if remaining_time > 0:
+
+                        time.sleep(
+                            min(delay, remaining_time)
+                        )
+
+    finally:
+
+        # Lukker forbindelsen, når klienten afsluttes
+        persistent.close()
 
 
 def log_request(client_id, request_id, latency, status, log_dir, error_message=None):
