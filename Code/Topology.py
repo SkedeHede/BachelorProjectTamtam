@@ -22,7 +22,7 @@ class ScalableOVSBridge(OVSBridge):
             if self.ports[intf] and not intf.IP():
                 self.attach(intf)
 
-def create_network(num_clients=100, num_attackers=1, interactive=True, server_bw=100, host_bw=100, link_delay="5ms"): #hardcoded number of clients
+def create_network(num_clients, num_attackers, interactive, server_bw, host_bw, link_delay): 
     net = Mininet(
         topo=None,
         build=False,

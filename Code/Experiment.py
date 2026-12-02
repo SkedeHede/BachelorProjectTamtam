@@ -12,13 +12,13 @@ from Server import PROCESSING_DELAY, data
 #===========================================#
 
 CLIENT_OFFSET = 0.1                                             #Sekunder mellem klienters start (for at undgå synkronisering)
-NUM_CLIENTS = 3                                                 #Antal legitime klienter
+NUM_CLIENTS = 100                                                 #Antal legitime klienter
 DURATION = 60  + CLIENT_OFFSET*NUM_CLIENTS                      #Eksperimentets varighed i sekunder
 CLIENT_INTERVAL = 0.5                                           #Gennemsnitlig ventetid mellem requests
 CAPTURE_DURATION = DURATION + 15 + CLIENT_OFFSET*NUM_CLIENTS    #Varighed af packet capture
 
 
-NUM_ATTACKERS = 1                                   #Antal angribere (0 = baseline)
+NUM_ATTACKERS = 0                                   #Antal angribere (0 = baseline)
 ATTACK_START = 15 + CLIENT_OFFSET*NUM_CLIENTS
 ATTACK_DURATION = 30 + CLIENT_OFFSET*NUM_CLIENTS
 ATTACK_RATE = 10    #Er dette SYN packets per sekund? 
