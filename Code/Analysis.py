@@ -18,7 +18,7 @@ def load_experiment(experiment_id):
     with open(experiment_dir / "timestamps.json", "r") as file:
         timestamps = json.load(file)
 
-    with open(experiment_dir / "merged_results.csv", "r") as file:
+    with open(experiment_dir / f"merged_results_{experiment_id}.csv", "r") as file:
         results = list(csv.DictReader(file))
 
     return config, timestamps, results
@@ -197,7 +197,7 @@ def save_analysis(experiment_id, analysis):
         Path("logs") / "csv" / f"experiment_{experiment_id:03d}"
     )
 
-    analysis_path = experiment_dir / "analysis.json"
+    analysis_path = experiment_dir / f"analysis_{experiment_id}.json"
 
     with open(analysis_path, "w") as file:
         json.dump(analysis, file, indent=4)

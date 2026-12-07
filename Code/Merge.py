@@ -52,7 +52,8 @@ def merge_csv(experiment_dir, experiment_id):
                     "client_id": client_id,
                     "request_id": row["request_id"],
                     "latency_ms": row["latency_ms"],
-                    "status": row["status"]
+                    "status": row["status"],
+                    "error_message": row["error_message"]
                 })
 
     # Sorterer alle målinger efter tidspunkt
@@ -101,4 +102,4 @@ if __name__ == "__main__":
     experiment_dir = Path("logs/csv") / f"experiment_{args.experiment_id:03d}"
 
     # Samler klienternes CSV-filer
-    merge_csv(experiment_dir)
+    merge_csv(experiment_dir, args.experiment_id)
