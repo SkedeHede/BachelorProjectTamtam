@@ -21,7 +21,10 @@ def load_experiment(experiment_id):
     with open(experiment_dir / f"merged_results_{experiment_id}.csv", "r") as file:
         results = list(csv.DictReader(file))
 
-    return config, timestamps, results
+    with open(experiment_dir / f"merged_tcp_{experiment_id}.csv", "r") as file:
+        tcp_results = list(csv.DictReader(file))
+
+    return config, timestamps, results, tcp_results
 
 
 def calculate_latency(results):
@@ -58,6 +61,41 @@ def calculate_latency(results):
     return latency_stats
 
 
+def calculate_connection_latency(tcp_results):
+
+    connection_latencies = [
+        float(row["connection_time_ms"])
+        for row in tcp_results
+        if row["status"] == "SUCCESS"
+    ]
+
+    if not connection_latencies:
+        return None
+
+    latency_stats = {
+        "mean_ms": statistics.mean(connection_latencies),
+        "median_ms": statistics.median(connection_latencies),
+        "min_ms": min(connection_latencies),
+        "max_ms": max(connection_latencies),
+        "std_ms": statistics.pstdev(connection_latencies),
+        "p95_ms": None,
+        "p99_ms": None
+    }
+
+    if len(connection_latencies) >= 2:
+        percentiles = statistics.quantiles(
+            connection_latencies,
+            n=100,
+            method="inclusive"
+        )
+
+        latency_stats["p95_ms"] = percentiles[94]
+        latency_stats["p99_ms"] = percentiles[98]
+
+    return latency_stats
+
+
+
 def calculate_successrate(results):
 
     total_requests = len(results)
@@ -80,6 +118,33 @@ def calculate_successrate(results):
         "failed_requests": failed_requests,
         "successrate_percent": successrate
     }
+
+def calculate_connection_successrate(tcp_results):
+
+    total_connections = len(tcp_results)
+
+    successful_connections = sum(
+        1 for row in tcp_results
+        if row["status"] == "SUCCESS"
+    )
+
+    failed_connections = total_connections - successful_connections
+
+    if total_connections == 0:
+        successrate = None
+        failurerate = None
+    else:
+        successrate = (successful_connections / total_connections) * 100
+        failurerate = (failed_connections / total_connections) * 100
+
+    return {
+        "total_connections": total_connections,
+        "successful_connections": successful_connections,
+        "failed_connections": failed_connections,
+        "successrate_percent": successrate,
+        "failurerate_percent": failurerate
+    }
+
 
 def calculate_throughput(results, duration):
 
@@ -113,6 +178,27 @@ def calculate_timeouts(results):
         "timeout_requests": timeout_requests,
         "timeout_rate_percent": timeout_rate
     }
+
+
+def calculate_connection_timeouts(tcp_results):
+
+    total_connections = len(tcp_results)
+
+    timeout_connections = sum(
+        1 for row in tcp_results
+        if row["status"] == "TIMEOUT"
+    )
+
+    if total_connections == 0:
+        timeout_rate = None
+    else:
+        timeout_rate = (timeout_connections / total_connections) * 100
+
+    return {
+        "timeout_connections": timeout_connections,
+        "timeout_rate_percent": timeout_rate
+    }
+
 
 def split_phases(results, timestamps):
 
@@ -149,6 +235,8 @@ def split_phases(results, timestamps):
             phases["after"].append(row)
 
     return phases
+
+
 
 def calculate_phase_durations(timestamps):
 
@@ -191,6 +279,16 @@ def analyze_phase(results, duration):
         "timeouts": calculate_timeouts(results)
     }
 
+def analyze_tcp_phase(tcp_results, duration):
+
+    return {
+        "duration_seconds": duration,
+        "connection_latency": calculate_connection_latency(tcp_results),
+        "connection_successrate": calculate_connection_successrate(tcp_results),
+        "connection_timeouts": calculate_connection_timeouts(tcp_results)
+    }
+
+
 def save_analysis(experiment_id, analysis):
 
     experiment_dir = (
@@ -219,11 +317,13 @@ def main():
 
     args = parser.parse_args()
 
-    config, timestamps, results = load_experiment(
+    config, timestamps, results, tcp_results = load_experiment(
         args.experiment_id
     )
 
     phases = split_phases(results, timestamps)
+    tcp_phases = split_phases(tcp_results, timestamps)
+
     phase_durations = calculate_phase_durations(timestamps)
 
     total_duration = sum(phase_durations.values())
@@ -233,15 +333,27 @@ def main():
         "config": config,
         "timestamps": timestamps,
         "overall": analyze_phase(results, total_duration),
-        "phases": {}
+        "phases": {},
+        "tcp_overall": analyze_tcp_phase(tcp_results, total_duration),
+        "tcp_phases": {}
     }
 
+    # Analyserer HTTP-målinger for hver fase
     for phase_name, phase_results in phases.items():
 
         analysis["phases"][phase_name] = analyze_phase(
             phase_results,
             phase_durations[phase_name]
         )
+
+    # Analyserer TCP-målinger for hver fase
+    for phase_name, phase_results in tcp_phases.items():
+    
+        analysis["tcp_phases"][phase_name] = analyze_tcp_phase(
+            phase_results,
+            phase_durations[phase_name]
+        )
+
 
     save_analysis(args.experiment_id, analysis)
 
