@@ -82,11 +82,16 @@ class PersistentConnection:
                 connection_end = time.perf_counter()
                 connection_time_ms = (connection_end - connection_start) * 1000
 
+                if isinstance(error, TimeoutError):
+                    status = "TIMEOUT"
+                else:
+                    status = "FAILED"
+
                 log_connection(
                     client_id=self.client_id,
                     connection_id=self.connection_id,
                     connection_time_ms=connection_time_ms,
-                    status="FAILED",
+                    status=status,
                     log_dir=self.log_dir,
                     error_message=str(error)
                 )
