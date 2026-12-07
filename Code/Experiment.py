@@ -1,5 +1,5 @@
 from Topology import create_network
-from Merge import merge_csv
+from Merge import merge_csv, merge_tcp_csv
 import time
 from mininet.log import setLogLevel #for at teste fejl
 from pathlib import Path
@@ -218,7 +218,6 @@ def main():
         host_bw=HOST_BW,
         link_delay=LINK_DELAY
     )
-
     
 
     try:
@@ -306,7 +305,6 @@ def main():
         capture_exit_code = capture_process.wait()
         print(f"PacketCapture exit code: {capture_exit_code}")
 
-    finally:
         # Kopierer PCAP og capture-statistik til projektmappen
         if capture_exit_code == 0:
 
@@ -323,11 +321,14 @@ def main():
             # Sletter midlertidige filer efter succesfuld kopiering
             pcap_file.unlink()
             statistics_file.unlink()
-
         else:
             raise RuntimeError("Packet capture failed")
+
+    finally:
         net.stop()
-        merge_csv(experiment_dir, experiment_id)
+
+    merge_csv(experiment_dir, experiment_id)
+    merge_tcp_csv(experiment_dir, experiment_id)
 
 
 if __name__ == "__main__":

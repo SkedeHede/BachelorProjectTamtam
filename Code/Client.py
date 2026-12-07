@@ -52,20 +52,57 @@ def test_persistent_connection():
 
 class PersistentConnection:
 
-    def __init__(self):
+    def __init__(self, client_id, log_dir):
         self.connection = None
         self.reader = None
+
+        self.client_id = client_id
+        self.log_dir = log_dir
+        self.connection_id = 0
+
 
     def connect(self):
 
         # Opretter kun en TCP-forbindelse, hvis der ikke findes en
         if self.connection is None:
 
-            self.connection = socket.create_connection(
-                (SERVER_IP, SERVER_PORT), timeout=5
+            self.connection_id += 1
+            connection_start = time.perf_counter()
+
+            try:
+                self.connection = socket.create_connection(
+                    (SERVER_IP, SERVER_PORT), timeout=5
+                )
+
+                connection_end = time.perf_counter()
+                connection_time_ms = (connection_end - connection_start) * 1000
+
+            except OSError as error:
+
+                connection_end = time.perf_counter()
+                connection_time_ms = (connection_end - connection_start) * 1000
+
+                log_connection(
+                    client_id=self.client_id,
+                    connection_id=self.connection_id,
+                    connection_time_ms=connection_time_ms,
+                    status="FAILED",
+                    log_dir=self.log_dir,
+                    error_message=str(error)
+                )
+
+                raise
+
+            log_connection(
+                client_id=self.client_id,
+                connection_id=self.connection_id,
+                connection_time_ms=connection_time_ms,
+                status="SUCCESS",
+                log_dir=self.log_dir
             )
 
             self.reader = self.connection.makefile("rb")
+
 
     def close(self):
 
@@ -318,7 +355,7 @@ def send_requests(
     i = 0
 
     # Initialiserer én persistent connection pr. klient
-    persistent = PersistentConnection()
+    persistent = PersistentConnection(client_id, log_dir)
 
     try:
 
@@ -433,6 +470,48 @@ def log_request(client_id, request_id, latency, status, log_dir, error_message=N
                 "timestamp": timestamp,
                 "request_id": request_id,
                 "latency_ms": latency,
+                "status": status,
+                "error_message": error_message
+            })
+
+#Logges til TCP forbindelse
+def log_connection(client_id, connection_id, connection_time_ms, status, log_dir, error_message=None):
+
+    #Opretter en mappe til logfiler
+    log_dir = Path(log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    #Opretter en separat logfil for hver klient
+    log_file = log_dir / f"client_{client_id}_tcp.csv"
+
+    #Gemmer tidspunktet inden tråden eventuelt skal vente på låsen
+    timestamp = datetime.now().isoformat()
+
+    #Sikrer at kun én tråd skriver til CSV-filen ad gangen
+    with CSV_LOCK:
+
+        #Tjekker om logfilen allerede eksisterer
+        file_exists = log_file.exists()
+
+        with open(log_file, mode="a", newline="") as csvfile:
+
+            fieldnames = [
+                "timestamp",
+                "connection_id",
+                "connection_time_ms",
+                "status",
+                "error_message"
+            ]
+
+            writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+
+            if not file_exists:
+                writer.writeheader()
+
+            writer.writerow({
+                "timestamp": timestamp,
+                "connection_id": connection_id,
+                "connection_time_ms": connection_time_ms,
                 "status": status,
                 "error_message": error_message
             })
