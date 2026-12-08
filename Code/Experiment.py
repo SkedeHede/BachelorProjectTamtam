@@ -7,6 +7,7 @@ import json
 from datetime import datetime
 from Server import PROCESSING_DELAY, data
 import shutil
+from subprocess import TimeoutExpired
 
 #===========================================#
 #        Experiment configurations          #
@@ -54,7 +55,13 @@ def get_next_experiment_ID():
 
 #Udfører kommando til at starte server
 def start_server(server):
-    server.cmd("python3 Code/Server.py &")
+
+    process = server.popen(
+        "python3",
+        "Code/Server.py"
+    )
+
+    return process
 
 #Udfører kommando til at starte en klient
 def start_client(client, duration, experiment_dir, interval):
@@ -127,6 +134,21 @@ def start_Capture(server, pcap_file, capture_duration):
         str(pcap_file),
         "--duration",
         str(capture_duration),
+        stdout=None,
+        stderr=None
+    )
+
+    return process
+
+def start_system_monitor(server, server_pid, experiment_dir, experiment_id, duration):
+
+    process = server.popen(
+        "python3",
+        "Code/SystemMonitor.py",
+        "--server-pid", str(server_pid),
+        "--experiment-dir", str(experiment_dir),
+        "--experiment-id", str(experiment_id),
+        "--duration", str(duration),
         stdout=None,
         stderr=None
     )
@@ -218,13 +240,25 @@ def main():
         host_bw=HOST_BW,
         link_delay=LINK_DELAY
     )
-    
+
+    server_process = None
+    monitor_process = None
+    capture_process = None
 
     try:
         # Starter serveren
         server = net.get("server")
-        start_server(server)
+        server_process = start_server(server)
         time.sleep(1)
+
+        # Starter system monitorering
+        monitor_process = start_system_monitor(
+            server,
+            server_process.pid,
+            experiment_dir,
+            experiment_id,
+            CAPTURE_DURATION
+        )
 
         # Starter packet capture
         capture_process = start_Capture(
@@ -305,6 +339,12 @@ def main():
         capture_exit_code = capture_process.wait()
         print(f"PacketCapture exit code: {capture_exit_code}")
 
+        monitor_exit_code = monitor_process.wait()
+        print(f"SystemMonitor exit code: {monitor_exit_code}")
+
+        if monitor_exit_code != 0:
+            raise RuntimeError("System monitoring failed")
+
         # Kopierer PCAP og capture-statistik til projektmappen
         if capture_exit_code == 0:
 
@@ -325,6 +365,24 @@ def main():
             raise RuntimeError("Packet capture failed")
 
     finally:
+
+        for process in [
+            monitor_process,
+            capture_process,
+            server_process
+        ]:
+
+            if process is not None and process.poll() is None:
+
+                process.terminate()
+
+                try:
+                    process.wait(timeout=5)
+
+                except TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
         net.stop()
 
     merge_csv(experiment_dir, experiment_id)
