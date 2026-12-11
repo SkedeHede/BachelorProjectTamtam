@@ -1,17 +1,27 @@
-from scapy.all import rdpcap, IP, TCP
-from pathlib import Path
+from scapy.all import IP, TCP, sniff
+import time
+window_start = time.monotonic() #better for tids intervaller end bare time
 
 
 SERVER_IP = "10.0.0.1"
 SERVER_PORT = 5000
 
 WINDOW_SIZE = 1.0
-THRESHOLD = 50
+THRESHOLD = 50 #skal ændres alt efter baseline
+INTERFACE = "server-eth0"
+syn_counts = {} #running counter
 
 
-def load_packets(pcap_file):
-    packets = rdpcap(str(pcap_file))
-    return packets
+def start_detection():
+    print("Threshold detection started", flush=True)
+
+    sniff(
+        iface=INTERFACE,
+        filter="tcp port 5000",
+        prn=process_packet,
+        store=False
+    )
+
 
 
 def is_syn_packet(packet): #tjekker om det er en syn pakke der er sent. 
@@ -31,41 +41,32 @@ def is_syn_packet(packet): #tjekker om det er en syn pakke der er sent.
 
     return syn and not ack
 
+def process_packet(packet):
+    global window_start
 
-def count_syn_packets(packets): #tæller alle syn pakker sendt til serveren
-    syn_count = 0
+    now = time.monotonic()
 
-    for packet in packets: #går igennem alle pakker
-        if is_syn_packet(packet):
-            syn_count += 1
+    # Start et nyt tidsvindue
+    if now - window_start >= WINDOW_SIZE:
+        syn_counts.clear()
+        window_start = now
 
-    return syn_count
+    if is_syn_packet(packet):
+        source_ip = packet[IP].src
 
-def count_syn_per_source(packets): #tjekker hvor mange syn pakker en klient har sendt
-    syn_counts = {}
+        if source_ip not in syn_counts:
+            syn_counts[source_ip] = 0
 
-    for packet in packets:
-        if is_syn_packet(packet):
+        syn_counts[source_ip] += 1
 
-            source_ip = packet[IP].src
+        # Threshold detection
+        if syn_counts[source_ip] == THRESHOLD:
+            print(
+                f"ALERT: Suspicious SYN traffic from {source_ip}",
+                flush=True
+            )
 
-            if source_ip not in syn_counts:
-                syn_counts[source_ip] = 0
 
-            syn_counts[source_ip] += 1
-
-    return syn_counts
 
 if __name__ == "__main__":
-    packets = load_packets("logs/pcap/experiment_001.pcap") #test på eks 8
-
-    syn_count = count_syn_packets(packets)
-    syn_counts = count_syn_per_source(packets)
-
-    print(f"Total packets: {len(packets)}")
-    print(f"SYN packets: {syn_count}")
-
-    print("\nSYN packets per source IP:")
-
-    for source_ip, count in syn_counts.items():
-        print(f"{source_ip}: {count}")
+    start_detection()
