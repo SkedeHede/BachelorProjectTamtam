@@ -19,10 +19,10 @@ CLIENT_INTERVAL = 0.5                                           #Gennemsnitlig v
 CAPTURE_DURATION = DURATION + 15 + CLIENT_OFFSET*NUM_CLIENTS    #Varighed af packet capture
 
 
-NUM_ATTACKERS = 0                                   #Antal angribere (0 = baseline)
+NUM_ATTACKERS = 10                                   #Antal angribere (0 = baseline)
 ATTACK_START = 15 + CLIENT_OFFSET*NUM_CLIENTS
-ATTACK_DURATION = 30 + CLIENT_OFFSET*NUM_CLIENTS
-ATTACK_RATE = 10    #Er dette SYN packets per sekund? 
+ATTACK_DURATION = 200 + CLIENT_OFFSET*NUM_CLIENTS
+ATTACK_RATE = 10    #Er dette SYN packets per sekund?
 
 
 EXPERIMENT_TYPE = "baseline"  #baseline / attack / mitigation
@@ -92,7 +92,9 @@ def start_attacker(attacker, duration, rate, experiment_dir):
         "--attacker-id", attacker.name,
         "--duration", str(duration),
         "--rate", str(rate),
-        "--log-dir", str(experiment_dir)
+        "--log-dir", str(experiment_dir),
+        stderr=None,
+        stdout=None
     )
 
     return process
