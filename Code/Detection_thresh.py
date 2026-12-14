@@ -3,16 +3,18 @@
 #syn cookies 1: #allerede implementeret i kernel
 #accept backlog: 4096 #hvor mange requests der kan accepteres af serveren
 
+
+from Mitigation import mitigate
 from scapy.all import IP, TCP, sniff
 import time
 window_start = time.monotonic() #better for tids intervaller end bare time
 
-
+#___________________________________Detection
 SERVER_IP = "10.0.0.1"
 SERVER_PORT = 5000
 
 WINDOW_SIZE = 1.0
-THRESHOLD = 50 #skal ændres alt efter baseline
+THRESHOLD = 50 #hver klient sender i gennemsnit 30 synfiler. 50 er usansynligt
 INTERFACE = "server-eth0"
 syn_counts = {} #running counter
 
@@ -64,7 +66,7 @@ def process_packet(packet):
 
         syn_counts[source_ip] += 1
 
-        # Threshold detection
+        #Threshold detection
         if syn_counts[source_ip] == THRESHOLD:
             print(
                 f"ALERT: Suspicious SYN traffic from {source_ip}",
