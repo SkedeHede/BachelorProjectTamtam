@@ -119,6 +119,96 @@ def calculate_successrate(results):
         "successrate_percent": successrate
     }
 
+def calculate_client_availability(results, timestamps, config, interval=5):
+
+    experiment_start = datetime.fromisoformat(
+        timestamps["experiment_start"]
+    )
+
+    experiment_end = datetime.fromisoformat(
+        timestamps["experiment_end"]
+    )
+
+    duration = (
+        experiment_end - experiment_start
+    ).total_seconds()
+
+    num_clients = config["num_clients"]
+
+    intervals = {}
+
+    # Opretter alle komplette måleintervaller
+    for start in range(0, int(duration) - interval + 1, interval):
+
+        intervals[start] = {
+            "successful_clients": set(),
+            "failed_clients": set(),
+            "successful_requests": 0,
+            "failed_requests": 0
+        }
+
+    # Fordeler requests i deres respektive intervaller
+    for row in results:
+
+        timestamp = datetime.fromisoformat(row["timestamp"])
+
+        elapsed = (
+            timestamp - experiment_start
+        ).total_seconds()
+
+        if elapsed < 0:
+            continue
+
+        interval_start = int(elapsed // interval) * interval
+
+        if interval_start not in intervals:
+            continue
+
+        client_id = row["client_id"]
+
+        if row["status"] == "SUCCESS":
+
+            intervals[interval_start]["successful_clients"].add(
+                client_id
+            )
+
+            intervals[interval_start]["successful_requests"] += 1
+
+        else:
+
+            intervals[interval_start]["failed_clients"].add(
+                client_id
+            )
+
+            intervals[interval_start]["failed_requests"] += 1
+
+    availability_results = []
+
+    # Beregner availability for hvert interval
+    for start, data in intervals.items():
+
+        successful_clients = len(data["successful_clients"])
+        failed_clients = len(data["failed_clients"])
+
+        availability = (
+            successful_clients / num_clients
+        ) * 100
+
+        availability_results.append({
+            "interval_start": start,
+            "interval_end": start + interval,
+            "successful_clients": successful_clients,
+            "failed_clients": failed_clients,
+            "clients_without_success": num_clients - successful_clients,
+            "successful_requests": data["successful_requests"],
+            "failed_requests": data["failed_requests"],
+            "availability_percent": availability
+        })
+
+    return availability_results
+
+
+
 def calculate_connection_successrate(tcp_results):
 
     total_connections = len(tcp_results)
@@ -302,6 +392,41 @@ def save_analysis(experiment_id, analysis):
 
     print(f"Analysis saved to {analysis_path}")
 
+
+def save_client_availability(experiment_id, results):
+
+    experiment_dir = (
+        Path("logs") / "csv" /
+        f"experiment_{experiment_id:03d}"
+    )
+
+    output_path = experiment_dir / "client_availability.csv"
+
+    fieldnames = [
+        "interval_start",
+        "interval_end",
+        "successful_clients",
+        "failed_clients",
+        "clients_without_success",
+        "successful_requests",
+        "failed_requests",
+        "availability_percent"
+    ]
+
+    with open(output_path, "w", newline="") as file:
+
+        writer = csv.DictWriter(
+            file,
+            fieldnames=fieldnames
+        )
+
+        writer.writeheader()
+        writer.writerows(results)
+
+    print(f"Client availability saved to {output_path}")
+
+
+
 def main():
 
     parser = argparse.ArgumentParser(
@@ -356,6 +481,20 @@ def main():
 
 
     save_analysis(args.experiment_id, analysis)
+
+
+    client_availability = calculate_client_availability(
+        results,
+        timestamps,
+        config,
+        interval=5
+    )
+
+    save_client_availability(
+        args.experiment_id,
+        client_availability
+    )
+
 
     print(json.dumps(analysis, indent=4))
 
