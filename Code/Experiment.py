@@ -1,6 +1,6 @@
 from Topology import create_network
 from Merge import merge_csv, merge_tcp_csv
-from SYNAnalysis import analyse_syn_rate
+from SYNanalysis import analyse_syn_rate
 import time
 from mininet.log import setLogLevel #for at teste fejl
 from pathlib import Path
@@ -22,7 +22,7 @@ CAPTURE_DURATION = DURATION + 15 + CLIENT_OFFSET*NUM_CLIENTS    #Varighed af pac
 
 NUM_ATTACKERS = 10                                   #Antal angribere (0 = baseline)
 ATTACK_START = 15 + CLIENT_OFFSET*NUM_CLIENTS
-ATTACK_DURATION = 200 + CLIENT_OFFSET*NUM_CLIENTS
+ATTACK_DURATION = 60 + CLIENT_OFFSET*NUM_CLIENTS
 ATTACK_RATE = 10    #Er dette SYN packets per sekund?
 
 
