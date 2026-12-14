@@ -1,3 +1,8 @@
+#hvor meget plads jeg har i min syn backlock
+#syn backlog: 512 (512 pladser til syn requests)
+#syn cookies 1: #allerede implementeret i kernel
+#accept backlog: 4096 #hvor mange requests der kan accepteres af serveren
+
 from scapy.all import IP, TCP, sniff
 import time
 window_start = time.monotonic() #better for tids intervaller end bare time
