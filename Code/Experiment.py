@@ -1,5 +1,6 @@
 from Topology import create_network
 from Merge import merge_csv, merge_tcp_csv
+from SYNanalysis import analyse_syn_rate
 import time
 from mininet.log import setLogLevel #for at teste fejl
 from pathlib import Path
@@ -20,10 +21,10 @@ CLIENT_INTERVAL = 0.5                                           #Gennemsnitlig v
 CAPTURE_DURATION = DURATION + 15 + CLIENT_OFFSET*NUM_CLIENTS    #Varighed af packet capture
 
 
-NUM_ATTACKERS = 0                                   #Antal angribere (0 = baseline)
+NUM_ATTACKERS = 10                                   #Antal angribere (0 = baseline)
 ATTACK_START = 15 + CLIENT_OFFSET*NUM_CLIENTS
-ATTACK_DURATION = 30 + CLIENT_OFFSET*NUM_CLIENTS
-ATTACK_RATE = 10    #Er dette SYN packets per sekund? 
+ATTACK_DURATION = 60 + CLIENT_OFFSET*NUM_CLIENTS
+ATTACK_RATE = 10    #Er dette SYN packets per sekund?
 
 
 EXPERIMENT_TYPE = "baseline"  #baseline / attack / mitigation
@@ -36,6 +37,9 @@ LINK_DELAY = "5ms"    #delay per link /network delay
 #Parallel HTTP configurations
 PARALLEL_PROBABILITY = 0.1  #10% sandsynlighed
 MAX_EXTRA_CONNECTIONS = 4   #Maksimalt 4 ekstra forbindelser
+
+# Monitoring configurations
+BACKLOG_INTERVAL = 1.0
 
 
 #Global counter til eksåerimentforsøg
@@ -99,7 +103,9 @@ def start_attacker(attacker, duration, rate, experiment_dir):
         "--attacker-id", attacker.name,
         "--duration", str(duration),
         "--rate", str(rate),
-        "--log-dir", str(experiment_dir)
+        "--log-dir", str(experiment_dir),
+        stderr=None,
+        stdout=None
     )
 
     return process
@@ -156,6 +162,57 @@ def start_system_monitor(server, server_pid, experiment_dir, experiment_id, dura
     return process
 
 
+def start_backlog_monitor(server, experiment_dir, duration):
+
+    output_file = Path(experiment_dir) / "syn_backlog.csv"
+
+    process = server.popen(
+        "python3",
+        "-u",
+        "Code/BacklogMonitor.py",
+        "--output", str(output_file),
+        "--duration", str(duration),
+        "--interval", str(BACKLOG_INTERVAL),
+        stdout=None,
+        stderr=None
+    )
+
+    return process
+
+
+def save_kernel_stats(server, experiment_dir, phase):
+
+    statistics = server.cmd("nstat -az")
+
+    output_file = (
+        Path(experiment_dir) / f"kernel_stats_{phase}.txt"
+    )
+
+    output_file.write_text(statistics)
+
+
+def save_kernel_config(server, experiment_dir):
+
+    settings = {
+        "tcp_max_syn_backlog": server.cmd(
+            "sysctl -n net.ipv4.tcp_max_syn_backlog"
+        ).strip(),
+
+        "tcp_syncookies": server.cmd(
+            "sysctl -n net.ipv4.tcp_syncookies"
+        ).strip(),
+
+        "somaxconn": server.cmd(
+            "sysctl -n net.core.somaxconn"
+        ).strip()
+    }
+
+    output_file = Path(experiment_dir) / "kernel_config.json"
+
+    with open(output_file, "w") as file:
+        json.dump(settings, file, indent=4)
+
+
 def save_experiment_config(experiment_dir, experiment_id):
     config = {
         "experiment_id": experiment_id,
@@ -180,6 +237,7 @@ def save_experiment_config(experiment_dir, experiment_id):
         "response_size_bytes": len(data),
         "client_offset_seconds": CLIENT_OFFSET,
         "http_version": "HTTP/1.1",
+        "backlog_interval_seconds": BACKLOG_INTERVAL,
     }
 
     config_path = Path(experiment_dir) / "config.json"
@@ -268,6 +326,12 @@ def main():
         )
         time.sleep(1)
 
+        backlog_process = start_backlog_monitor(
+            server,
+            experiment_dir,
+            CAPTURE_DURATION
+        )
+
         experiment_start = time.perf_counter()
         experiment_start_timestamp = datetime.now().isoformat()
 
@@ -327,6 +391,12 @@ def main():
 
         experiment_end_timestamp = datetime.now().isoformat()
 
+        save_kernel_stats(
+            server,
+            experiment_dir,
+            "after"
+        )
+
         save_experiment_timestamps(
             experiment_dir,
             experiment_start_timestamp,
@@ -357,6 +427,15 @@ def main():
             shutil.copy2(statistics_file, destination)
 
             print(f"PCAP and statistics copied to {destination}")
+
+            analyse_syn_rate(
+                pcap_file,
+                experiment_dir / "syn_rate.csv",
+                experiment_start_timestamp,
+                experiment_end_timestamp
+            )
+
+            print("SYN-rate analysis completed")
 
             # Sletter midlertidige filer efter succesfuld kopiering
             pcap_file.unlink()

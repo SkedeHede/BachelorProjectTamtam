@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from PacketBuilder import build_syn_packet
 from scapy.all import TCP, send, IP
+import random
 
 
 SERVER_IP = "10.0.0.1"
@@ -16,11 +17,12 @@ MAX_RATE = 50
 MAX_DURATION = 120
 
 
+
 def create_packet():
     packet = build_syn_packet(
         SERVER_IP,
         SERVER_PORT,
-        source_port=12345
+        source_port = random.randint(5000, 65535)
     )
 
     return packet

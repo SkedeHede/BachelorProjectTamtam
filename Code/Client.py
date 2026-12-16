@@ -20,6 +20,9 @@ import threading
 SERVER_IP = "10.0.0.1"
 SERVER_PORT = 5000
 
+MIN_REQUESTS_PER_CONNECTION = 10
+MAX_REQUESTS_PER_CONNECTION = 30
+
 CSV_LOCK = threading.Lock() #threading safety
 
 
@@ -59,7 +62,11 @@ class PersistentConnection:
         self.client_id = client_id
         self.log_dir = log_dir
         self.connection_id = 0
-
+        self.requests_sent = 0 #counter for at kunne disconnect efter random antal
+        self.request_limit = random.randint(
+            MIN_REQUESTS_PER_CONNECTION, #10
+            MAX_REQUESTS_PER_CONNECTION #30
+        )
 
     def connect(self):
 
@@ -122,6 +129,12 @@ class PersistentConnection:
                 self.reader = None
                 self.connection = None
 
+                self.requests_sent = 0
+                self.request_limit = random.randint( #ny grænse efter hver lukning
+                    MIN_REQUESTS_PER_CONNECTION,
+                    MAX_REQUESTS_PER_CONNECTION
+                )
+
 
 def send_pipelined_requests(request_ids, client_id, log_dir, persistent):
 
@@ -154,6 +167,7 @@ def send_pipelined_requests(request_ids, client_id, log_dir, persistent):
                 start_times[request_id] = time.perf_counter()
 
             connection.sendall(request)
+            persistent.requests_sent += 1
 
         # Modtager responses i samme rækkefølge
         for request_id in request_ids:
@@ -397,6 +411,12 @@ def send_requests(
                     group_size, num_requests - i
                 )
 
+            remaining_requests = (
+                persistent.request_limit - persistent.requests_sent
+            )
+
+            group_size = min(group_size, remaining_requests) #overskrider ikke grænsen med pipelining
+
             # Opretter en liste med request IDs
             request_ids = list(
                 range(i + 1, i + group_size + 1)
@@ -411,6 +431,9 @@ def send_requests(
                 log_dir,
                 persistent
             )
+
+            if persistent.requests_sent >= persistent.request_limit:
+                persistent.close()
 
             # Venter et eksponentialfordelt interval
             if num_requests is None or i < num_requests:
