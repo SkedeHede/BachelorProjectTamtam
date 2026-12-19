@@ -8,6 +8,7 @@ import json
 from datetime import datetime
 from Server import PROCESSING_DELAY, data
 import shutil
+from subprocess import TimeoutExpired
 
 #===========================================#
 #        Experiment configurations          #
@@ -20,7 +21,7 @@ CLIENT_INTERVAL = 0.5                                           #Gennemsnitlig v
 CAPTURE_DURATION = DURATION + 15 + CLIENT_OFFSET*NUM_CLIENTS    #Varighed af packet capture
 
 
-NUM_ATTACKERS = 10                                   #Antal angribere (0 = baseline)
+NUM_ATTACKERS = 0                                   #Antal angribere (0 = baseline)
 ATTACK_START = 15 + CLIENT_OFFSET*NUM_CLIENTS
 ATTACK_DURATION = 60 + CLIENT_OFFSET*NUM_CLIENTS
 ATTACK_RATE = 10    #Er dette SYN packets per sekund?
@@ -36,9 +37,6 @@ LINK_DELAY = "5ms"    #delay per link /network delay
 #Parallel HTTP configurations
 PARALLEL_PROBABILITY = 0.1  #10% sandsynlighed
 MAX_EXTRA_CONNECTIONS = 4   #Maksimalt 4 ekstra forbindelser
-
-# Monitoring configurations
-BACKLOG_INTERVAL = 1.0
 
 
 #Global counter til eksåerimentforsøg
@@ -58,7 +56,13 @@ def get_next_experiment_ID():
 
 #Udfører kommando til at starte server
 def start_server(server):
-    server.cmd("python3 Code/Server.py &")
+
+    process = server.popen(
+        "python3",
+        "Code/Server.py"
+    )
+
+    return process
 
 #Udfører kommando til at starte en klient
 def start_client(client, duration, experiment_dir, interval):
@@ -139,23 +143,21 @@ def start_Capture(server, pcap_file, capture_duration):
 
     return process
 
-
-def start_backlog_monitor(server, experiment_dir, duration):
-
-    output_file = Path(experiment_dir) / "syn_backlog.csv"
+def start_system_monitor(server, server_pid, experiment_dir, experiment_id, duration):
 
     process = server.popen(
         "python3",
-        "-u",
-        "Code/BacklogMonitor.py",
-        "--output", str(output_file),
+        "Code/SystemMonitor.py",
+        "--server-pid", str(server_pid),
+        "--experiment-dir", str(experiment_dir),
+        "--experiment-id", str(experiment_id),
         "--duration", str(duration),
-        "--interval", str(BACKLOG_INTERVAL),
         stdout=None,
         stderr=None
     )
 
     return process
+
 
 
 def save_kernel_stats(server, experiment_dir, phase):
@@ -215,7 +217,6 @@ def save_experiment_config(experiment_dir, experiment_id):
         "response_size_bytes": len(data),
         "client_offset_seconds": CLIENT_OFFSET,
         "http_version": "HTTP/1.1",
-        "backlog_interval_seconds": BACKLOG_INTERVAL,
     }
 
     config_path = Path(experiment_dir) / "config.json"
@@ -247,6 +248,19 @@ def save_experiment_timestamps(
     print(f"Experiment timestamps saved to {timestamps_path}")
 
 
+def save_experiment_status(experiment_dir, failed_processes):
+
+    status = {
+        "valid": len(failed_processes) == 0,
+        "failed_processes": failed_processes
+    }
+
+    output_file = Path(experiment_dir) / "experiment_status.json"
+
+    with open(output_file, "w") as file:
+        json.dump(status, file, indent=4)
+
+
 def main():
 
     # Kontrollerer konfigurationen
@@ -276,12 +290,15 @@ def main():
         host_bw=HOST_BW,
         link_delay=LINK_DELAY
     )
-    
+
+    server_process = None
+    monitor_process = None
+    capture_process = None
 
     try:
         # Starter serveren
         server = net.get("server")
-        start_server(server)
+        server_process = start_server(server)
         time.sleep(1)
 
         save_kernel_config(server, experiment_dir)
@@ -292,6 +309,15 @@ def main():
             "before"
         )
 
+        # Starter system monitorering
+        monitor_process = start_system_monitor(
+            server,
+            server_process.pid,
+            experiment_dir,
+            experiment_id,
+            CAPTURE_DURATION
+        )
+
         # Starter packet capture
         capture_process = start_Capture(
             server,
@@ -299,12 +325,6 @@ def main():
             CAPTURE_DURATION
         )
         time.sleep(1)
-
-        backlog_process = start_backlog_monitor(
-            server,
-            experiment_dir,
-            CAPTURE_DURATION
-        )
 
         experiment_start = time.perf_counter()
         experiment_start_timestamp = datetime.now().isoformat()
@@ -349,18 +369,29 @@ def main():
         i = 1
         j = 1
 
-        # Venter på legitime klienter
+        failed_processes = []
+
         for process in attacker_processes:
+
             exit_code = process.wait()
             print(f"Attacker{i} exit code: {exit_code}")
+
+            if exit_code != 0:
+                failed_processes.append(f"Attacker{i}")
+
             i += 1
 
         if NUM_ATTACKERS > 0:
             attack_end_timestamp = datetime.now().isoformat()
 
         for process in processes:
+
             exit_code = process.wait()
             print(f"Client{j} exit code: {exit_code}")
+
+            if exit_code != 0:
+                failed_processes.append(f"Client{j}")
+
             j += 1
 
         experiment_end_timestamp = datetime.now().isoformat()
@@ -383,13 +414,24 @@ def main():
         capture_exit_code = capture_process.wait()
         print(f"PacketCapture exit code: {capture_exit_code}")
 
+        monitor_exit_code = monitor_process.wait()
+        print(f"SystemMonitor exit code: {monitor_exit_code}")
 
-        backlog_exit_code = backlog_process.wait()
+        # Registrerer eventuelle procesfejl
+        if capture_exit_code != 0:
+            failed_processes.append("PacketCapture")
 
-        print(f"BacklogMonitor exit code: {backlog_exit_code}")
+        if monitor_exit_code != 0:
+            failed_processes.append("SystemMonitor")
 
-        if backlog_exit_code != 0:
-            raise RuntimeError("Backlog monitoring failed")
+        # Gemmer forsøgets status
+        save_experiment_status(
+            experiment_dir,
+            failed_processes
+        )
+
+        if monitor_exit_code != 0:
+            raise RuntimeError("System monitoring failed")
 
         # Kopierer PCAP og capture-statistik til projektmappen
         if capture_exit_code == 0:
@@ -420,6 +462,24 @@ def main():
             raise RuntimeError("Packet capture failed")
 
     finally:
+
+        for process in [
+            monitor_process,
+            capture_process,
+            server_process
+        ]:
+
+            if process is not None and process.poll() is None:
+
+                process.terminate()
+
+                try:
+                    process.wait(timeout=5)
+
+                except TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
         net.stop()
 
     merge_csv(experiment_dir, experiment_id)
