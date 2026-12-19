@@ -64,6 +64,18 @@ def start_server(server):
 
     return process
 
+def start_mitigation(server, experiment_dir):
+
+    process = server.popen(
+        "python3",
+        "Code/Mitigation.py",
+        "--log-dir", str(experiment_dir),
+        stdout=None,
+        stderr=None
+    )
+
+    return process
+
 #Udfører kommando til at starte en klient
 def start_client(client, duration, experiment_dir, interval):
     process = client.popen(
@@ -294,12 +306,34 @@ def main():
     server_process = None
     monitor_process = None
     capture_process = None
+    mitigation_process = None
 
     try:
         # Starter serveren
         server = net.get("server")
         server_process = start_server(server)
         time.sleep(1)
+
+        if EXPERIMENT_TYPE == "mitigation":
+        
+            mitigation_process = start_mitigation(
+            server,
+            experiment_dir
+            )
+
+            ready_file = experiment_dir / "mitigation.ready"
+
+            deadline = time.monotonic() + 5
+
+            while not ready_file.exists():
+
+                if mitigation_process.poll() is not None:
+                    raise RuntimeError("Mitigation failed to start")
+
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Mitigation startup timed out")
+
+                time.sleep(0.1)
 
         save_kernel_config(server, experiment_dir)
 
@@ -424,6 +458,27 @@ def main():
         if monitor_exit_code != 0:
             failed_processes.append("SystemMonitor")
 
+
+        if mitigation_process is not None:
+
+            if mitigation_process.poll() is not None:
+                failed_processes.append("Mitigation")
+
+            else:
+                mitigation_process.terminate()
+
+                try:
+                    exit_code = mitigation_process.wait(timeout=5)
+
+                    if exit_code != 0:
+                        failed_processes.append("Mitigation")
+
+                except TimeoutExpired:
+                    mitigation_process.kill()
+                    mitigation_process.wait()
+                    failed_processes.append("Mitigation")
+
+
         # Gemmer forsøgets status
         save_experiment_status(
             experiment_dir,
@@ -464,6 +519,7 @@ def main():
     finally:
 
         for process in [
+            mitigation_process,
             monitor_process,
             capture_process,
             server_process
