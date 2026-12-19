@@ -12,6 +12,15 @@ def load_experiment(experiment_id):
         Path("logs") / "csv" / f"experiment_{experiment_id:03d}"
     )
 
+    with open(experiment_dir / "experiment_status.json", "r") as file:
+        status = json.load(file)
+
+    if status.get("valid") is not True:
+        raise RuntimeError(
+            f"Experiment {experiment_id} is invalid. "
+            f"Failed processes: {status.get('failed_processes')}"
+        )
+
     with open(experiment_dir / "config.json", "r") as file:
         config = json.load(file)
 
@@ -188,22 +197,46 @@ def calculate_client_availability(results, timestamps, config, interval=5):
     for start, data in intervals.items():
 
         successful_clients = len(data["successful_clients"])
+
         failed_clients = len(data["failed_clients"])
+
+        observed_clients = len(
+            data["successful_clients"] |
+            data["failed_clients"]
+        )
+
+        failed_only_clients = len(
+            data["failed_clients"] -
+            data["successful_clients"]
+        )
+
+        unobserved_clients = num_clients - observed_clients
 
         availability = (
             successful_clients / num_clients
         ) * 100
 
+        if observed_clients > 0:
+            observed_availability = (
+                successful_clients / observed_clients
+            ) * 100
+        else:
+            observed_availability = None
+
         availability_results.append({
-            "interval_start": start,
-            "interval_end": start + interval,
-            "successful_clients": successful_clients,
-            "failed_clients": failed_clients,
-            "clients_without_success": num_clients - successful_clients,
-            "successful_requests": data["successful_requests"],
-            "failed_requests": data["failed_requests"],
-            "availability_percent": availability
-        })
+        "interval_start": start,
+        "interval_end": start + interval,
+        "successful_clients": successful_clients,
+        "failed_clients": failed_clients,
+        "observed_clients": observed_clients,
+        "failed_only_clients": failed_only_clients,
+        "unobserved_clients": unobserved_clients,
+        "clients_without_success": num_clients - successful_clients,
+        "successful_requests": data["successful_requests"],
+        "failed_requests": data["failed_requests"],
+        "availability_percent": availability,
+        "observed_availability_percent": observed_availability
+    })
 
     return availability_results
 
@@ -250,6 +283,26 @@ def calculate_throughput(results, duration):
 
     return throughput
 
+def calculate_goodput(results, duration, response_size_bytes):
+
+    if duration <= 0:
+        return None
+
+    successful_requests = sum(
+        1 for row in results
+        if row["status"] == "SUCCESS"
+    )
+
+    total_bytes = (
+        successful_requests * response_size_bytes
+    )
+
+    goodput_mbps = (
+        total_bytes * 8 / duration
+    ) / 1_000_000
+
+    return goodput_mbps
+
 def calculate_timeouts(results):
 
     total_requests = len(results)
@@ -289,6 +342,33 @@ def calculate_connection_timeouts(tcp_results):
         "timeout_rate_percent": timeout_rate
     }
 
+def validate_timestamps(timestamps):
+
+    start = datetime.fromisoformat(
+        timestamps["experiment_start"]
+    )
+
+    end = datetime.fromisoformat(
+        timestamps["experiment_end"]
+    )
+
+    if end <= start:
+        raise ValueError("Invalid experiment duration")
+
+    attack_start = timestamps["attack_start"]
+    attack_end = timestamps["attack_end"]
+
+    if attack_start is None and attack_end is None:
+        return
+
+    if attack_start is None or attack_end is None:
+        raise ValueError("Incomplete attack timestamps")
+
+    attack_start = datetime.fromisoformat(attack_start)
+    attack_end = datetime.fromisoformat(attack_end)
+
+    if not start <= attack_start < attack_end <= end:
+        raise ValueError("Invalid chronological order")
 
 def split_phases(results, timestamps):
 
@@ -359,13 +439,18 @@ def calculate_phase_durations(timestamps):
         "after": (experiment_end - attack_end).total_seconds()
     }
 
-def analyze_phase(results, duration):
+def analyze_phase(results, duration, response_size_bytes):
 
     return {
         "duration_seconds": duration,
         "latency": calculate_latency(results),
         "successrate": calculate_successrate(results),
-        "throughput_req_per_sec": calculate_throughput(results, duration),
+        "throughput_req_per_sec": calculate_throughput(
+            results, duration
+        ),
+        "goodput_mbps": calculate_goodput(
+            results, duration, response_size_bytes
+        ),
         "timeouts": calculate_timeouts(results)
     }
 
@@ -407,10 +492,14 @@ def save_client_availability(experiment_id, results):
         "interval_end",
         "successful_clients",
         "failed_clients",
+        "observed_clients",
+        "failed_only_clients",
+        "unobserved_clients",
         "clients_without_success",
         "successful_requests",
         "failed_requests",
-        "availability_percent"
+        "availability_percent",
+        "observed_availability_percent"
     ]
 
     with open(output_path, "w", newline="") as file:
@@ -446,6 +535,8 @@ def main():
         args.experiment_id
     )
 
+    validate_timestamps(timestamps)
+
     phases = split_phases(results, timestamps)
     tcp_phases = split_phases(tcp_results, timestamps)
 
@@ -457,7 +548,11 @@ def main():
         "experiment_id": args.experiment_id,
         "config": config,
         "timestamps": timestamps,
-        "overall": analyze_phase(results, total_duration),
+        "overall": analyze_phase(
+            results,
+            total_duration,
+            config["response_size_bytes"]
+        ),
         "phases": {},
         "tcp_overall": analyze_tcp_phase(tcp_results, total_duration),
         "tcp_phases": {}
@@ -468,7 +563,8 @@ def main():
 
         analysis["phases"][phase_name] = analyze_phase(
             phase_results,
-            phase_durations[phase_name]
+            phase_durations[phase_name],
+            config["response_size_bytes"]
         )
 
     # Analyserer TCP-målinger for hver fase
