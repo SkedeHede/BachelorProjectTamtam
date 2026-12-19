@@ -1,4 +1,5 @@
 .venv/
+.vent_backup/
 .direnv/
 __pycache__/
 *.py[cod]
