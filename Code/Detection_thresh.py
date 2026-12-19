@@ -11,8 +11,8 @@ window_start = time.monotonic() #better for tids intervaller end bare time
 SERVER_IP = "10.0.0.1"
 SERVER_PORT = 5000
 
-WINDOW_SIZE = 10 #1 sekund
-THRESHOLD = 15 #hver klient sender i gennemsnit 30 synfiler. 50 er usansynligt
+WINDOW_SIZE = 10 #10 sekunder
+THRESHOLD = 15 #hver klient sender i gennemsnit 30 synfiler igennem 5 minutter. 15 på 10 sekunder er usansynligt
 INTERFACE = "server-eth0"
 syn_counts = {} #running counter
 
