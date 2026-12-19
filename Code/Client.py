@@ -1,7 +1,6 @@
 #Implementerer legitime HTTP-klienter, som sender GET-requests til serveren og måler latenstid
 import time         #Bruges til tidsmåling og pauser mellem requests
 import argparse     #Bruges til at angive parametre ved kørsel af programmet
-import http.client  #Bruges til at sende HTTP-requests og modtage HTTP-responses
 import socket       #Bruges til at håndtere netværksforbindelser
 
 #Importerer nødvendige biblioteker til at gemme i CSV-filer
@@ -14,6 +13,7 @@ import random
 
 #Import for threading
 import threading
+
 
 
 #Serverens IP og port i Mininet
@@ -141,7 +141,7 @@ def send_pipelined_requests(request_ids, client_id, log_dir, persistent):
     start_times = {}
     completed_requests = set()
 
-    connection_start = time.perf_counter()
+
 
     try:
         # Opretter eller genbruger TCP-forbindelsen
@@ -159,12 +159,9 @@ def send_pipelined_requests(request_ids, client_id, log_dir, persistent):
         ).encode()
 
         # Sender alle requests uden at vente på responses
-        for i, request_id in enumerate(request_ids):
+        for request_id in request_ids:
 
-            if i == 0:
-                start_times[request_id] = connection_start
-            else:
-                start_times[request_id] = time.perf_counter()
+            start_times[request_id] = time.perf_counter()
 
             connection.sendall(request)
             persistent.requests_sent += 1
@@ -282,82 +279,6 @@ def send_pipelined_requests(request_ids, client_id, log_dir, persistent):
                     error_message=str(error)
                 )
                   
-
-
-def send_single_request(request_id, client_id, log_dir):
-
-    connection = None
-    latency_ms = None
-    error_message = None
-
-    try:
-        #Opretter en individuel HTTP-forbindelse
-        connection = http.client.HTTPConnection(
-            SERVER_IP, SERVER_PORT, timeout=5
-        )
-
-        #Starter tidsmålingen
-        request_start = time.perf_counter()
-
-        #Sender HTTP GET-request
-        connection.request("GET", "/")
-
-        #Modtager HTTP-response og læser data
-        response = connection.getresponse()
-        data = response.read()
-
-        #Stopper tidsmålingen
-        request_end = time.perf_counter()
-        latency_ms = (request_end - request_start) * 1000
-
-        #Kontrollerer HTTP-response
-        if response.status == 200 and len(data) == 10240:
-            status = "SUCCESS"
-        else:
-            status = "FAILED"
-            error_message = (
-                f"HTTP status: {response.status}, "
-                f"Received bytes: {len(data)}, "
-                f"Expected bytes: 10240"
-            )
-
-            """debugging af HTTP-respons
-            print(
-            f"Request {request_id}: {status} | "
-            f"HTTP {response.status} | "
-            f"{len(data)} bytes | "
-            f"Latency: {latency_ms:.3f} ms"
-            )"""
-
-    except TimeoutError as error:
-        status = "TIMEOUT"
-        error_message = str(error)
-        print(f"Request {request_id}: TIMEOUT - {error}")
-
-    except OSError as error:
-        status = "CONNECTION_ERROR"
-        error_message = str(error)
-        print(f"Request {request_id}: CONNECTION_ERROR - {error}")
-
-    except http.client.HTTPException as error:
-        status = "HTTP_ERROR"
-        error_message = str(error)
-        print(f"Request {request_id}: HTTP_ERROR - {error}")
-
-    finally:
-        if connection is not None:
-            connection.close()
-
-    #Gemmer resultatet i klientens CSV-logfil
-    log_request(
-        client_id=client_id,
-        request_id=request_id,
-        latency=latency_ms,
-        status=status,
-        log_dir=log_dir,
-        error_message=error_message
-    )
-
 
 def send_requests(
     num_requests,
@@ -611,6 +532,8 @@ if __name__ == "__main__":
 
     #Indlæser argumenterne fra kommandolinjen
     args = parser.parse_args()
+
+    random.seed(args.client_id)
 
     #Hvis hverken antal requests eller varighed er angivet,
     #sendes som standard 3 requests

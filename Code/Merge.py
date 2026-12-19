@@ -5,7 +5,60 @@
 import csv
 import argparse
 from pathlib import Path
+import json
 
+def validate_client_files(experiment_dir, suffix):
+
+    log_dir = Path(experiment_dir)
+
+    with open(log_dir / "config.json", "r") as file:
+        config = json.load(file)
+
+    num_clients = config["num_clients"]
+
+    expected_files = {
+        f"client_client{i}_{suffix}.csv"
+        for i in range(1, num_clients + 1)
+    }
+
+    actual_files = {
+        file.name
+        for file in log_dir.glob(f"client_*_{suffix}.csv")
+    }
+
+    missing_files = expected_files - actual_files
+    unexpected_files = actual_files - expected_files
+
+    if missing_files:
+        raise RuntimeError(
+            f"Missing client files: {sorted(missing_files)}"
+        )
+
+    if unexpected_files:
+        raise RuntimeError(
+            f"Unexpected client files: {sorted(unexpected_files)}"
+        )
+
+def validate_rows(rows, id_field):
+
+    if not rows:
+        raise RuntimeError("No measurements found")
+
+    seen = set()
+
+    for row in rows:
+
+        key = (
+            row["client_id"],
+            row[id_field]
+        )
+
+        if key in seen:
+            raise RuntimeError(
+                f"Duplicate measurement: {key}"
+            )
+
+        seen.add(key)
 
 def merge_csv(experiment_dir, experiment_id):
     # Angiver mappen for det specifikke eksperiment
@@ -28,12 +81,9 @@ def merge_csv(experiment_dir, experiment_id):
     ]
 
     # Finder alle klienternes CSV-filer i eksperimentmappen
-    files = sorted(LOG_DIR.glob("client_*_log.csv"))
+    validate_client_files(LOG_DIR, "log")
 
-    # Kontrollerer om der findes klientlogfiler
-    if not files:
-        print(f"Ingen klientlogfiler fundet i {LOG_DIR}")
-        return
+    files = sorted(LOG_DIR.glob("client_*_log.csv"))
 
     # Gennemgår alle klienternes CSV-filer
     for file in files:
@@ -43,7 +93,12 @@ def merge_csv(experiment_dir, experiment_id):
 
         # Åbner klientens CSV-fil
         with open(file, "r", newline="") as csvfile:
-            reader = csv.DictReader(csvfile)
+            reader = list(csv.DictReader(csvfile))
+
+            if not reader:
+                raise RuntimeError(
+                    f"No measurements found in {file.name}"
+                )
 
             # Gennemgår hver måling fra klienten
             for row in reader:
@@ -55,6 +110,8 @@ def merge_csv(experiment_dir, experiment_id):
                     "status": row["status"],
                     "error_message": row["error_message"]
                 })
+
+    validate_rows(rows, "request_id")
 
     # Sorterer alle målinger efter tidspunkt
     rows.sort(key=lambda row: row["timestamp"])
@@ -97,12 +154,9 @@ def merge_tcp_csv(experiment_dir, experiment_id):
     ]
 
     # Finder alle klienternes CSV-filer i eksperimentmappen
-    files = sorted(LOG_DIR.glob("client_*_tcp.csv"))
+    validate_client_files(LOG_DIR, "tcp")
 
-    # Kontrollerer om der findes klientlogfiler
-    if not files:
-        print(f"Ingen klientlogfiler fundet i {LOG_DIR}")
-        return
+    files = sorted(LOG_DIR.glob("client_*_tcp.csv"))
 
     # Gennemgår alle klienternes CSV-filer
     for file in files:
@@ -112,7 +166,12 @@ def merge_tcp_csv(experiment_dir, experiment_id):
 
         # Åbner klientens CSV-fil
         with open(file, "r", newline="") as csvfile:
-            reader = csv.DictReader(csvfile)
+            reader = list(csv.DictReader(csvfile))
+
+            if not reader:
+                raise RuntimeError(
+                    f"No measurements found in {file.name}"
+                )
 
             # Gennemgår hver måling fra klienten
             for row in reader:
@@ -124,6 +183,8 @@ def merge_tcp_csv(experiment_dir, experiment_id):
                     "status": row["status"],
                     "error_message": row["error_message"]
                 })
+
+    validate_rows(rows, "connection_id")
 
     # Sorterer alle målinger efter tidspunkt
     rows.sort(key=lambda row: row["timestamp"])
@@ -140,7 +201,7 @@ def merge_tcp_csv(experiment_dir, experiment_id):
 
     # Udskriver information om de samlede resultater
     print(f"Samlet {len(files)} klientfiler.")
-    print(f"Samlet {len(rows)} requests.")
+    print(f"Samlet {len(rows)} TCP connection attempts.")
     print(f"Resultater gemt i {OUTPUT_FILE}")
 
 
